@@ -1,0 +1,67 @@
+name: Release CPSL packages
+
+# 触发条件：推 v* 标签（如 v0.1.0）。手动触发也可（workflow_dispatch）。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write   # 必须：否则 softprops/action-gh-release 无权创建 Release
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      # 1. 检出仓库代码（含 dist/ 里的安装包二进制）
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # 2. 列出待发布资产（便于在 Actions 日志里核对）
+      - name: List dist artifacts
+        run: |
+          echo "=== dist/ 内容 ==="
+          ls -la dist/ 2>/dev/null || echo "(无 dist 目录)"
+          echo "=== 大小统计 ==="
+          du -sh dist/ 2>/dev/null || true
+
+      # 3. 生成 SHA256SUMS（在 CI 里现算，保证与实际上传文件一致）
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          : > SHA256SUMS
+          for f in *; do
+            [ -f "$f" ] && sha256sum "$f" >> SHA256SUMS
+          done
+          echo "=== SHA256SUMS ==="
+          cat SHA256SUMS
+
+      # 4. 创建 Release 并上传全部资产
+      #    softprops/action-gh-release 是社区标准做法，内部就是调
+      #    GitHub REST 的 uploads.github.com——CI 机器网络直达，无 DNS 劫持问题。
+      - name: Create Release and upload assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name || inputs.tag }}
+          name: CPSL ${{ github.ref_name || inputs.tag }}
+          body_path: RELEASE_NOTES.md
+          draft: false
+          prerelease: false
+          files: |
+            dist/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # 5. 汇总（日志里可见每个资产的下载地址）
+      - name: Summary
+        run: |
+          echo "✅ Release 发布完成: ${{ github.ref_name || inputs.tag }}"
+          echo "资产数量: $(ls dist/ | wc -l)"
